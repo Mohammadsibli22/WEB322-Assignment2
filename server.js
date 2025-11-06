@@ -14,15 +14,22 @@ const path = require("node:path");
 const express = require("express");
 const app = express();
 
-app.use(express.static("public"));
+app.use(express.static(path.join(__dirname, "public")));       // ✅ __dirname
 app.set("view engine", "ejs");
-app.set("views", path.join(__dirname, "views"));
+app.set("views", path.join(__dirname, "views"));               // ✅ __dirname
 
-
-
+// NOTE: make sure this path matches your repo exactly (case-sensitive on Vercel)
 const data = require("./Assignment1/modules/projects");
 
-// routes
+// ---- ensure data is ready before any route ----
+let initPromise;
+async function ensureInitialized() {
+  if (!initPromise) initPromise = data.initialize();
+  await initPromise;
+}
+app.use(async (_req, _res, next) => { await ensureInitialized(); next(); });
+
+// ---------------- routes ----------------
 app.get("/", (_req, res) => res.render("home"));
 app.get("/about", (_req, res) => res.render("about"));
 
@@ -34,15 +41,13 @@ app.get("/solutions/projects", async (req, res) => {
       : await data.getAllProjects();
 
     if (!projects?.length) {
-      return res
-        .status(404)
-        .render("404", { message: `No projects found for sector: ${sector ?? "unknown"}` });
+      return res.status(404).render("404", {
+        message: `No projects found for sector: ${sector ?? "unknown"}`
+      });
     }
-    return res.render("projects", { projects });
+    res.render("projects", { projects });
   } catch (error) {
-    return res
-      .status(404)
-      .render("404", { message: error?.message ?? "Unable to get projects" }); // S6582
+    res.status(404).render("404", { message: error?.message ?? "Unable to get projects" });
   }
 });
 
@@ -53,29 +58,26 @@ app.get("/solutions/projects/:id", async (req, res) => {
     if (!project) {
       return res.status(404).render("404", { message: `No project found with id: ${id}` });
     }
-    return res.render("project", { project });
+    res.render("project", { project });
   } catch (error) {
-    return res
-      .status(404)
-      .render("404", { message: error?.message ?? "Unable to get project" }); // S6582
+    res.status(404).render("404", { message: error?.message ?? "Unable to get project" });
   }
 });
 
-// 404 catch-all
+// catch-all
 app.use((_req, res) =>
-  res
-    .status(404)
-    .render("404", { message: "I'm sorry, we're unable to find what you're looking for" })
+  res.status(404).render("404", { message: "I'm sorry, we're unable to find what you're looking for" })
 );
 
-// Start after initialize
-(async () => { // NOSONAR (CommonJS does not support top-level await cleanly)
-  try {
-    await data.initialize();
+// ---- Vercel vs Local ----
+if (process.env.VERCEL) {
+  
+  module.exports = app;
+} else {
+  
+  (async () => {
+    await ensureInitialized();
     const PORT = process.env.PORT || 3000;
     app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-  } catch (error) {
-    console.error("Failed to initialize data:", error);
-    process.exitCode = 1;
-  }
-})();
+  })();
+}
